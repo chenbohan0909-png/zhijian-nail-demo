@@ -1,0 +1,45 @@
+{
+  "color": { "finger": "L4", "color_id": "S07" },
+  "estimate": {
+    "estimate_id": "b63f4182-ddeb-40dc-a779-582891494420",
+    "design_version_id": "0835016c-a49f-4757-b184-0fd94606dc41",
+    "lines": [
+      { "code": "base", "cents": 12800 },
+      { "code": "color", "cents": 1000 }
+    ],
+    "known_cents": 13800,
+    "pending": ["removal"],
+    "total_cents": null,
+    "trace_id": "58fd9189-c387-47b1-b326-d7d20495d8bf"
+  },
+  "accepted": {
+    "job_id": "1adee99d-c1ab-4a2d-9594-03d1feac53c8",
+    "status": "queued",
+    "status_url": "/api/v1/try-ons/1adee99d-c1ab-4a2d-9594-03d1feac53c8",
+    "design_version_id": "0835016c-a49f-4757-b184-0fd94606dc41",
+    "trace_id": "0a7d3f46-3955-4c87-a596-84ad1373aff2"
+  },
+  "pollVariants": [
+    { "status": "running" },
+    { "status": "succeeded", "result_url": "/private/example" },
+    { "status": "failed", "reason": "HAND_UNCLEAR" },
+    { "status": "uncertain", "reason": "等待查单" }
+  ],
+  "error": {
+    "error": {
+      "code": "KEY_REUSED",
+      "message": "幂等键已用于其他参数",
+      "retryable": false
+    },
+    "trace_id": "fbe1cf79-201c-4e5a-9123-bddfab9db55f"
+  },
+  "codes": {
+    "401": ["SESSION_EXPIRED"],
+    "403": ["FORBIDDEN"],
+    "404": ["NOT_FOUND"],
+    "409": ["STALE_PREVIEW", "SLOT_CONFLICT", "KEY_REUSED"],
+    "422": ["HAND_UNCLEAR", "INVALID_COLOR", "ITEM_LIMIT", "INVALID_INPUT"],
+    "429": ["QUOTA_EXCEEDED"],
+    "503": ["PROVIDER_DISABLED"]
+  }
+}

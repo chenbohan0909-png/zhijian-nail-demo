@@ -1,0 +1,48 @@
+{
+  "name": "nail-demo",
+  "version": "0.5.0",
+  "description": "指间造物单店演示",
+  "main": "server.js",
+  "scripts": {
+    "test": "node --test smoke.test.js",
+    "start": "node server.js",
+    "init": "node db.js init",
+    "reset": "node db.js reset",
+    "worker": "node db.js worker",
+    "check:designs": "node check-designs.js",
+    "check:studio": "node check-studio.js",
+    "verify": "npm run check:e && npm run check:d && npm run check:c && npm run check:designs && npm run check:studio && npm test && node check-abc.js && npm run check:abcde",
+    "check:c": "node check-c.js && node check-auto.js && node check-fitting.js",
+    "check:d": "node check-d.js && node check-d-ui.js",
+    "check:e": "node check-e.js && node check-e-ui.js && NAIL_AGENT=0 node check-d-ui.js",
+    "check:abcde": "node check-abcde.js",
+    "check:f": "node check-f.js && node check-f-ui.js",
+    "check:quality": "node check-quality.js",
+    "check:loop": "node check-loop.js",
+    "check:online": "node check-online.js && node check-loop.js --local-image-provider",
+    "check:skill": "node check-skill.js && node check-vision.js && node check-live-references.js",
+    "check:skill-replay": "node check-skill-replay.js",
+    "check:contour": "NAIL_LIVE_IMAGES=0 NAIL_LIVE_VISION=0 node check-skill-replay.js --contour",
+    "check:fusion": "node check-fusion-detail.js && node check-fusion.js && node check-fusion-ui.js && node check-adorn.js",
+    "check:composite": "node check-composite.js",
+    "check:fallback": "node check-skill-replay.js --fallback",
+    "check:edits": "node check-references.js --edits",
+    "check:photos": "node check-photo-set.js",
+    "check:repair": "node check-skill-replay.js --regression"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "proper-lockfile": "^4.1.2",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test.mjs && node replay-test.mjs",
+    "test:recovery": "node recovery-test.mjs",
+    "presentation": "node isolated.mjs",
+    "presentation:live": "NAIL_LIVE_IMAGES=1 NAIL_USE_EXISTING_HUBMIX=1 node isolated.mjs"
+  },
+  "dependencies": {
+    "lucide": "^0.468.0"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

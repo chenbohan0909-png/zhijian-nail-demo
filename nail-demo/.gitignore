@@ -1,0 +1,10 @@
+node_modules/
+.local/
+real/models/*.onnx
+real/models/*.task
+real/models/__pycache__/
+real/evidence/
+real/venv/
+real/.cache/
+real/__pycache__/
+real/runtime/

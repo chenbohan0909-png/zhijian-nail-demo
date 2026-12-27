@@ -1,0 +1,6 @@
+node_modules/
+.presentation/
+.presentation.lock/
+
+.reference-presentation/
+.reference-presentation.lock/

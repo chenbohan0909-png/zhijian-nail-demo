@@ -1,0 +1,4 @@
+interface:
+  display_name: "美甲试戴"
+  short_description: "为双图美甲试戴生成逐指约束，核对甲型与旧甲覆盖并检查参考款还原度"
+  default_prompt: "使用 $nail-tryon 检查双图美甲试戴方案与五指还原情况。"
