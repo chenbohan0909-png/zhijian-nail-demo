@@ -16,7 +16,11 @@ def call(path,data=None,binary=False,timeout=75):
     if not path.startswith(HOST):raise ValueError('OUTPUT_INVALID')
     q=http.Request(path,json.dumps(data).encode() if data else None,{'Authorization':'Bearer '+key(),'Content-Type':'application/json'})
     with http.build_opener(NoRedirect).open(q,timeout=timeout) as r:
-        raw=r.read(24*1024*1024)
+        limit=24*1024*1024
+        raw=r.read(limit+1)
+        if len(raw)>limit:raise ValueError('OUTPUT_INVALID')
+        # read(n) can silently return a truncated PNG after a connection loss.
+        if r.length not in (None,0):raise EOFError()
     return raw if binary else json.loads(raw)
 def vision(x):
     if os.environ.get('NAIL_LIVE_VISION') != '1':
@@ -39,13 +43,24 @@ def poll(job):
     r=call(HOST+'ai/v1/images/'+job)
     data=dict(id=job,status=r['status'],cost=(r.get('usage') or {}).get('cost'),start=r.get('created_at'),end=r.get('completed_at'))
     if r['status']=='completed':
-        data['image']=base64.b64encode(call(r['output'][0]['content_url'],binary=True)).decode()
+        data['download']=r['output'][0]['content_url']
     return data
+
+def request(x):
+    if 'vision' in x:return vision(x)
+    if 'id' in x:return poll(x['id'])
+    if 'download' in x:
+        return dict(image=base64.b64encode(call(x['download'],binary=True)).decode())
+    return {'id':send(x)}
+
 if __name__=='__main__':
     try:
         x=json.load(sys.stdin)
-        print(json.dumps(vision(x) if 'vision' in x else poll(x['id']) if 'id' in x else {'id':send(x)}))
+        print(json.dumps(request(x)))
     except urllib.error.HTTPError as e:
-        print(json.dumps(dict(error={401:'PROVIDER_DISABLED',403:'PROVIDER_DISABLED',402:'QUOTA_EXCEEDED',429:'QUOTA_EXCEEDED',400:'INVALID_INPUT'}.get(e.code,'DELIVERY_UNKNOWN'),http=e.code)))
+        error={401:'PROVIDER_DISABLED',403:'PROVIDER_DISABLED',402:'QUOTA_EXCEEDED',429:'QUOTA_EXCEEDED',400:'INVALID_INPUT'}.get(e.code,'DELIVERY_UNKNOWN')
+        # A rate-limited status read or expired media link is not a new order.
+        if 'download' in x or ('id' in x and e.code==429):error='DELIVERY_UNKNOWN'
+        print(json.dumps(dict(error=error,http=e.code)))
     except Exception as e:
         print(json.dumps(dict(error=str(e) if str(e) in ('PROVIDER_DISABLED','OUTPUT_INVALID','INVALID_INPUT') else 'DELIVERY_UNKNOWN')))

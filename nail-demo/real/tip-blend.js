@@ -134,6 +134,7 @@ export async function blendTips(
   recover,
   style,
   contours = false,
+  recoverAngles,
 ) {
   const { width, height } = input;
   const invalid = () => {
@@ -154,6 +155,15 @@ export async function blendTips(
     if (extra.width !== output.width || extra.height !== output.height)
       invalid();
     plates = matchPlates(frames, input, output, lengthen, extra, contours);
+    if (!plates && contours && recoverAngles) {
+      const rotated = await recoverAngles();
+      if (rotated.width !== output.width || rotated.height !== output.height)
+        invalid();
+      plates = matchPlates(frames, input, output, lengthen, {
+        candidates: [...extra.candidates, ...rotated.candidates],
+        alternate: [...extra.alternate, ...rotated.alternate],
+      }, contours);
+    }
   }
   if (!plates) invalid();
   if (contours) {

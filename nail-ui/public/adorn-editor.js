@@ -12,6 +12,9 @@ const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 export function rememberScene(id, scene) {
   if (scene) scenes.set(id, scene);
 }
+export function sceneFor(id) {
+  return scenes.get(id);
+}
 export function clearScenes() {
   scenes.clear();
   drafts.clear();
@@ -49,10 +52,10 @@ function piece(c, scene, k) {
     '"/></g>'
   );
 }
-export function fixedLayers(v) {
+export function fixedLayers(v, scene = sampleFrames) {
   return v.charms?.length
-    ? '<svg class="fixed-charms" aria-label="已保存贴饰" viewBox="0 0 800 800">' +
-        v.charms.map((c) => piece(c, sampleFrames)).join("") +
+    ? `<svg class="fixed-charms" aria-label="贴饰" viewBox="0 0 ${scene.width} ${scene.height}">` +
+        v.charms.map((c) => piece(c, scene)).join("") +
         "</svg>"
     : "";
 }
@@ -66,8 +69,8 @@ export function tools(v, isLive, ic) {
  <label>旋转<input type="range" aria-label="饰品旋转" min="-180" max="180" data-prop="angle"></label>
  <button type="button" title="撤销上次摆放" aria-label="撤销上次摆放" data-j="undo">${ic("undo-2")}</button>
  <button type="button" title="移除选中饰品" aria-label="移除选中饰品" data-j="delete">${ic("trash-2")}</button></div></div>
- <div class="j-bottom"><div><b class="j-target" aria-live="polite">正在读取甲面</b><small>${isLive ? "多件一起融合，确认后计费一次" : "示范手仅本地预览，不扣次数"}</small></div>
- <button type="button" data-a="fuse" class="primary" disabled>${ic("sparkles")}${isLive ? "AI 融合" : "融合预览"}</button></div></div>`;
+ <div class="j-bottom"><div><b class="j-target" aria-live="polite">正在读取甲面</b><small>${isLive ? "多件一起融合，确认后计费一次" : v.config === "local-texture-v1" ? "本机合成，不扣 AI 次数" : "示范手仅本地预览，不扣次数"}</small></div>
+ <button type="button" data-a="fuse" class="primary" disabled>${ic("sparkles")}${isLive ? "AI 融合" : v.config === "local-texture-v1" ? "应用贴饰" : "融合预览"}</button></div></div>`;
 }
 export async function mountEditor(v, { s, api, isLive, toast, ic, icons }) {
   const host = document.querySelector(".atelier"),
@@ -81,7 +84,7 @@ export async function mountEditor(v, { s, api, isLive, toast, ic, icons }) {
   const target = find(".j-target"),
     save = find("[data-a=fuse]");
   buttons.forEach((b) => (b.disabled = true));
-  let scene = isLive ? scenes.get(v.photo) : sampleFrames;
+  let scene = (isLive || v.config === "local-texture-v1") ? scenes.get(v.photo) : sampleFrames;
   if (!scene) {
     try {
       const loc = await api("assets/" + v.photo + "/locate", {

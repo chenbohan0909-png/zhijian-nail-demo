@@ -4,7 +4,7 @@ import { extname } from "node:path";
 import { fileURLToPath } from "node:url";
 const routes = {
   GET: /^(demo\/bootstrap|works|assets(\/[a-f0-9-]+)?|designs(\/[a-f0-9-]+)?|try-ons(\/(capabilities|[a-f0-9-]+))?|comparison|(merchant\/)?inquiries(\/[a-f0-9-]+)?|tasks\/(config|[a-f0-9-]+))$/,
-  POST: /^(demo\/sessions|assets(\/[a-f0-9-]+\/locate)?|designs(\/[a-f0-9-]+\/(colors|shape|charms))?|estimates|try-ons(\/[a-f0-9-]+\/refresh)?|inquiry-previews|inquiries(\/[a-f0-9-]+\/selection)?|merchant\/items\/[a-f0-9-]+\/replies|tasks)$/,
+  POST: /^(demo\/sessions|assets(\/[a-f0-9-]+\/locate)?|designs(\/[a-f0-9-]+\/(colors|shape|charms))?|estimates|try-ons(\/(prepare|[a-f0-9-]+\/refresh))?|inquiry-previews|inquiries(\/[a-f0-9-]+\/selection)?|merchant\/items\/[a-f0-9-]+\/replies|tasks)$/,
   PUT: /^slots\/[AB]$/,
   DELETE: /^assets\/[a-f0-9-]+$/,
 };
@@ -44,7 +44,7 @@ export function frontend(
         let size = 0;
         for await (const chunk of q) {
           size += chunk.length;
-          if (size > (name === "/api/v1/assets" ? 9 * 1024 * 1024 : 8192))
+          if (size > (name === "/api/v1/assets" ? 25 * 1024 * 1024 : 8192))
             return r.writeHead(413).end();
           chunks.push(chunk);
         }
@@ -52,7 +52,7 @@ export function frontend(
           method: q.method,
           headers,
           body: size ? Buffer.concat(chunks) : undefined,
-          signal: AbortSignal.timeout(name.endsWith("/locate") ? 65000 : 20000),
+          signal: AbortSignal.timeout(name.endsWith("/locate") || name === "/api/v1/assets" ? 65000 : 20000),
           redirect: "error",
         });
         const cookie = res.headers.get("set-cookie");

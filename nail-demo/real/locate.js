@@ -1,17 +1,17 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-export async function locate(files, target = false) {
+import { createInterface } from "node:readline";
+
+function startDetector(args, timeout = 55000) {
   const base = fileURLToPath(new URL("./", import.meta.url));
   const python =
     process.env.NAIL_PYTHON ||
     homedir() +
       "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3";
-  const args = target ? ["target.py", files] : ["locate.py"];
-  if (target === "extensions") args.push("--extensions");
-  const p = spawn(python, args, {
+  return spawn(python, args, {
     cwd: base + "models",
-    timeout: 55000,
+    timeout,
     env: {
       ...process.env,
       PYTHONPATH: base + "runtime",
@@ -19,6 +19,41 @@ export async function locate(files, target = false) {
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
+}
+
+// locate.py initializes both models before reading stdin. Keep at most one
+// empty process ready during browser resizing. It takes exactly one input
+// and exits, so no image or landmarks are shared between uploads.
+let standby;
+function takeStandby() {
+  if (!standby) return;
+  const { child, timer } = standby;
+  clearTimeout(timer);
+  standby = undefined;
+  if (!child.killed && child.exitCode === null && child.stdin.writable) return child;
+}
+export function stopStandby() {
+  takeStandby()?.kill();
+}
+export function warmHand() {
+  if (standby) return;
+  const child = startDetector(["locate.py"], 70000);
+  const timer = setTimeout(stopStandby, 15000);
+  standby = { child, timer };
+  const clear = () => {
+    clearTimeout(timer);
+    if (standby?.child === child) standby = undefined;
+  };
+  child.once("error", clear);
+  child.once("close", clear);
+}
+
+export async function locate(files, target = false) {
+  const args = target ? ["target.py", files] : ["locate.py"];
+  if (target === "extensions") args.push("--extensions");
+  if (target === "angles") args.push("--angles");
+  const p = (!target && files.input ? takeStandby() : null) ?? startDetector(args);
+  p.stdin.on("error", () => {});
   const chunks = [],
     errors = [];
   p.stdout.on("data", (b) => chunks.push(b));
@@ -31,6 +66,40 @@ export async function locate(files, target = false) {
     );
   });
   return JSON.parse(Buffer.concat(chunks).toString());
+}
+
+// One child per accepted image task. All requests are sequential and operate
+// on that task's private output. Never repeat a provider request on failure.
+export function warmTarget(path) {
+  const child = startDetector(["target.py", "--worker", path], 580000);
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const replies = lines[Symbol.asyncIterator]();
+  const close = () => {
+    lines.close();
+    if (child.exitCode === null && !child.killed) child.kill();
+  };
+  child.stderr.resume();
+  child.on("error", close);
+  child.stdin.on("error", close);
+  return {
+    close,
+    async detect(view = "normal") {
+      const timer = setTimeout(close, 55000);
+      try {
+        if (!child.stdin.writable) throw Error("Detector closed");
+        child.stdin.write(view + "\n");
+        const { value, done } = await replies.next();
+        if (done) throw Error("No detection");
+        return JSON.parse(value);
+      } catch {
+        // A failed warm-up can fall back to the existing single-use CLI.
+        close();
+        return locate(path, view === "normal" ? true : view);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
 }
 
 // Only geometry is cached. The immutable, per-asset path is never supplied by the client.

@@ -62,12 +62,18 @@ export function sceneOf({ nails, width, height }) {
       vs = poly.map(([x, y]) => y * co - x * si);
     const u = (Math.min(...us) + Math.max(...us)) / 2,
       v = (Math.min(...vs) + Math.max(...vs)) / 2;
+    const w = Math.max(...us) - Math.min(...us),
+      h = Math.max(...vs) - Math.min(...vs);
     return {
       x: u * co - v * si,
       y: u * si + v * co,
-      w: Math.max(...us) - Math.min(...us),
-      h: Math.max(...vs) - Math.min(...vs),
+      w, h,
       a: (rad * 180) / Math.PI,
+      // Same nail-local coordinates as the 56 x 84 swatch painter.
+      outline: us.map((value, i) => [
+        Math.round(560 * (value - u) / w) / 10,
+        Math.round(840 * (vs[i] - v) / h) / 10,
+      ]),
     };
   });
   return { width, height, frames };

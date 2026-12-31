@@ -1,5 +1,7 @@
 import { onlineWorker } from "./real/online.js";
 import { render } from "./real/render.js";
+import { renderFast } from "./real/fast.js";
+import { stopStandby } from "./real/locate.js";
 import sharp from "sharp";
 import { rm } from "node:fs/promises";
 import { one, demo } from "./db.js";
@@ -56,63 +58,73 @@ export function createRunner(db, folder, options = {}) {
       await one(db.sql`UPDATE jobs SET status='running',lease_until=now()+interval '30 seconds',submitted_at=now(),provider_ref=gen_random_uuid()
     WHERE id=(SELECT id FROM jobs WHERE store_id=${demo} AND kind='tryon' AND scenario IS DISTINCT FROM 'live' AND status='queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id`);
     const pending =
-      await db.sql`SELECT id,provider_ref FROM jobs WHERE kind='tryon' AND scenario IS DISTINCT FROM 'live' AND store_id=${demo} AND status='running'
-    AND (scenario IN ('permission','quota') OR extract(epoch from (now()-submitted_at))*1000>=CASE WHEN scenario='slow' THEN ${delay * 5}::int ELSE ${delay}::int END)`;
+      await db.sql`SELECT j.id,j.provider_ref,j.scenario,j.version_id,a.object_key FROM jobs j JOIN assets a ON a.id=j.hand_id
+    WHERE j.kind='tryon' AND j.scenario IS DISTINCT FROM 'live' AND j.store_id=${demo} AND j.status='running'
+    AND a.deleted_at IS NULL AND a.expires_at>now()
+    AND (j.scenario IN ('fast','permission','quota') OR extract(epoch from (now()-j.submitted_at))*1000>=CASE WHEN j.scenario='slow' THEN ${delay * 5}::int ELSE ${delay}::int END)`;
     for (const item of pending.rows) {
-      await atomicFiles(db, async (t, files) => {
-        const job = await one(
-          t.sql`SELECT j.*,a.object_key,a.session_id FROM jobs j JOIN assets a ON a.id=j.hand_id WHERE j.id=${item.id} AND j.provider_ref=${item.provider_ref} AND j.status='running' AND j.lease_until>now() AND a.deleted_at IS NULL AND a.expires_at>now() FOR UPDATE`,
-        );
-        if (!job) return;
-        const reason = errors[job.scenario];
-        if (reason) {
-          await t.sql`UPDATE jobs SET status=${job.scenario === "uncertain" ? "uncertain" : "failed"},reason=${reason},lease_until=null,finished_at=now() WHERE id=${job.id}`;
-          return;
-        }
-        const [mask, result, config = job.config] =
-          job.scenario === "verified"
-            ? await render(t, folder, job)
-            : await samples(t, job);
-        const save = (bytes, kind) =>
-          storeImage(
-            t,
-            folder,
-            job.session_id,
-            bytes,
-            kind,
-            files,
-            job.hand_id,
+      try {
+        // Let deletion and status reads proceed during local detection. The
+        // asset and lease are checked again in the transaction before saving.
+        const local = item.scenario === "fast" ? await renderFast(db, folder, item) : null;
+        await atomicFiles(db, async (t, files) => {
+          const job = await one(
+            t.sql`SELECT j.*,a.object_key,a.session_id FROM jobs j JOIN assets a ON a.id=j.hand_id WHERE j.id=${item.id} AND j.provider_ref=${item.provider_ref} AND j.status='running' AND j.lease_until>now() AND a.deleted_at IS NULL AND a.expires_at>now() FOR UPDATE`,
           );
-        const m = await save(mask, "mask"),
-          r = await save(result, "result");
-        await t.sql`UPDATE jobs SET config=${config},mask_id=${m.id},result_id=${r.id},status='succeeded',finished_at=now(),lease_until=null WHERE id=${job.id}`;
-      }).catch(async (err) => {
+          if (!job) return;
+          const reason = errors[job.scenario];
+          if (reason) {
+            await t.sql`UPDATE jobs SET status=${job.scenario === "uncertain" ? "uncertain" : "failed"},reason=${reason},lease_until=null,finished_at=now() WHERE id=${job.id}`;
+            return;
+          }
+          const [mask, result, config = job.config] =
+            local ?? (job.scenario === "verified"
+              ? await render(t, folder, job)
+              : await samples(t, job));
+          const save = (bytes, kind) =>
+            storeImage(
+              t,
+              folder,
+              job.session_id,
+              bytes,
+              kind,
+              files,
+              job.hand_id,
+            );
+          const m = await save(mask, "mask"),
+            r = await save(result, "result");
+          await t.sql`UPDATE jobs SET config=${config},mask_id=${m.id},result_id=${r.id},status='succeeded',finished_at=now(),lease_until=null WHERE id=${job.id}`;
+        });
+      } catch (err) {
         const failure = ["HAND_UNCLEAR", "DESIGN_UNSUPPORTED"].includes(
           err.message,
         )
           ? err.message
           : "OUTPUT_INVALID";
-        await db.sql`UPDATE jobs SET status='failed',reason=${failure},lease_until=null,finished_at=now() WHERE id=${item.id} AND status='running'`;
-      });
+        await db.sql`UPDATE jobs SET status='failed',reason=${failure},lease_until=null,finished_at=now() WHERE id=${item.id} AND provider_ref=${item.provider_ref} AND status='running'`;
+      }
     }
     return claim;
   }
   let active;
-  const timer = manual
-    ? null
-    : setInterval(() => {
-        if (!active)
-          active = tick()
-            .catch(() => console.error("Try-on queue unavailable"))
-            .finally(() => {
-              active = null;
-            });
-      }, 350);
+  // Keep the periodic sweep for recovery. Fresh jobs needn't wait for it.
+  let stopped = false;
+  function wake() {
+    if (!manual && !active && !stopped)
+      active = tick()
+        .catch(() => console.error("Try-on queue unavailable"))
+        .finally(() => { active = null; });
+  }
+  const timer = manual ? null : setInterval(wake, 350);
   return {
     tick,
+    wake,
+    liveStage: online.stage,
     waitOnline: online.wait,
     stop: async () => {
+      stopped = true;
       clearInterval(timer);
+      stopStandby();
       await active;
       await online.wait();
     },

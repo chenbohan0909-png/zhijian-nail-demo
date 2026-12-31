@@ -148,9 +148,14 @@ export function registerDesigns(api, db, { uuid, hash }) {
     "/designs",
     route(async (q, r) => {
       const { rows } = await db.sql`
-      SELECT id AS design_version_id,series_id,parent_id,revision,work_id,created_at
-      FROM design_versions WHERE store_id=${demo} AND session_id=${q.session.id}
-      ORDER BY created_at DESC,revision DESC`;
+      SELECT d.id AS design_version_id,d.series_id,d.parent_id,d.revision,d.work_id,d.created_at,
+        last_job.status AS live_status, last_job.scenario AS tryon_mode
+      FROM design_versions d LEFT JOIN LATERAL (
+        SELECT j.status,j.scenario FROM jobs j WHERE j.version_id=d.id AND j.scenario IN ('live','fast')
+        ORDER BY j.created_at DESC LIMIT 1
+      ) AS last_job ON true
+      WHERE d.store_id=${demo} AND d.session_id=${q.session.id}
+      ORDER BY d.created_at DESC,d.revision DESC`;
       r.sendData({ items: rows });
     }),
   );
@@ -238,11 +243,12 @@ export function registerDesigns(api, db, { uuid, hash }) {
               WHERE j.version_id=${parent} AND j.status='succeeded' AND j.hand_id=${version.hand_asset_id}
               AND a.session_id=${session} AND a.deleted_at IS NULL AND a.expires_at>now()
               ORDER BY j.created_at DESC LIMIT 1`));
-            requireValue(["success","live"].includes(source.scenario));
+            requireValue(["success","live","fast"].includes(source.scenario));
             const previous=snap.charms??[];
             snap.charms=[...previous,...layers];
             requireValue(validLayers(snap.charms));
-            snap.fusion={job:source.id,from:previous.length,live:source.scenario==="live"};
+            snap.fusion={job:source.id,from:previous.length,live:source.scenario==="live",
+              ...(source.scenario==="fast" ? {fast:true} : {})};
             const {last}=await one(t.sql`SELECT max(revision) AS last FROM design_versions WHERE series_id=${version.series_id}`);
             data=await save(t,session,{...version,parent_id:parent,revision:last+1});
           } else if (shaping) {

@@ -2852,3 +2852,48 @@ nav .assistant-link {
 .verified-photo .canvas.before ~ .j-detail-toggle,
 .verified-photo .show-closeup ~ .tools,
 .verified-photo .show-closeup > img:not(.j-closeup) { display: none; }
+
+/* Keep the whole preview visible throughout an online generation. */
+.quick-photo .canvas { isolation: isolate; }
+.quick-photo .paint { pointer-events: none; opacity: .9; }
+.quick-photo .before .quick-base { display: none; }
+.quick-photo .tag, .quick-photo .tools { z-index: 3; }
+.live-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 15px 18px;
+  color: var(--wine);
+  background: #fcf2ef;
+  border-top: 1px solid var(--line);
+}
+.live-status > svg { flex: none; width: 21px; height: 21px; }
+.live-status > div { flex: 1; min-width: 0; }
+.live-status strong { font-size: 14px; }
+.live-status small { display: block; line-height: 1.5; margin-top: 2px; }
+.live-status time { font-size: 12px; margin-left: 8px; font-variant-numeric: tabular-nums; }
+.live-status button { flex: none; padding: 9px 13px; font-size: 13px; }
+@media (min-width: 801px) {
+  .atelier .visual:has(.live-status) { display: flex; flex-direction: column; }
+  .atelier .visual:has(.live-status) .photo { flex: 1; min-height: 0; }
+  .atelier .visual:has(.live-status) .photo .canvas { height: 100%; }
+}
+@media (max-width: 600px) {
+  .live-status { padding: 12px; gap: 8px; }
+  .live-status > svg { display: none; }
+  .live-status small { font-size: 12px; }
+  .live-status button { padding: 8px 10px; }
+  .quick-photo .tag { font-size: 12px; padding: 7px 10px; }
+}
+#drop { cursor: pointer; }
+.scan-state {
+  position: absolute; inset: 0; display: flex; gap: 10px;
+  justify-content: center; align-items: center;
+  background: #fffcfade; color: var(--wine); font-weight: 600;
+}
+.upload-error {
+  margin-top: 10px; padding: 12px 16px; background: #fbecee;
+  border-radius: 14px; color: var(--wine); line-height: 1.6;
+}
+.upload-error button { margin-left: 8px; }
+.history-item { white-space: normal; }

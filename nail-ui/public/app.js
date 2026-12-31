@@ -1,4 +1,4 @@
-import {mountEditor,tools as jewelPanel,adornDraft,discard,rememberScene,clearScenes,fixedLayers} from "./adorn-editor.js";
+import {mountEditor,tools as jewelPanel,adornDraft,discard,rememberScene,sceneFor,clearScenes,fixedLayers} from "./adorn-editor.js";
 import {productionNotes} from "./charms.js";
 let decorVersion=null;
 import { interpret } from "./composer.js";
@@ -16,6 +16,7 @@ import {
   price,
 } from "./data.js";
 import { overlays } from "./photo.js";
+import { prepareHand } from "./upload.js";
 const $ = (q) => document.querySelector(q),
   $$ = (q) => [...document.querySelectorAll(q)];
 const ic = (n) => `<i data-lucide="${n}"></i>`,
@@ -57,7 +58,8 @@ const s = {
   jobMode: "success",
 };
 let liveEnabled = false,
-  scanning = false;
+  scanning = false,
+  uploadError = "";
 let busy = false,
   hero = 2,
   only = false,
@@ -99,6 +101,7 @@ function modal(title, content, wide = false) {
 const close = () => $("dialog").close();
 function go(page) {
   close();
+  uploadError = "";
   s.page = page;
   render();
   scrollTo(0, 0);
@@ -146,6 +149,8 @@ function render() {
       mountEditor(v,{s,api,isLive:live(v),toast,ic,icons}).catch(()=>toast("请重新打开贴饰工具"));
     } else if (live(v))
       $(".wb-tip span").textContent = autoTrial ? "点击改色将直接消耗一次体验额度。" : "每次改色均需确认一次付费生成。";
+    else if (fast(v))
+      $(".wb-tip span").textContent = "本机换色并另存版本，不消耗 AI 次数。";
     else if (s.photos[v.photo]?.verified || replay(v))
       $(".wb-tip span").textContent = W[0].file
         ? "按参考图模拟配色，贴饰与彩绘以原图为准。"
@@ -225,7 +230,7 @@ async function wish(text) {
     await photos();
     return go("upload");
   }
-  if (v && target !== v.i) return generate(target, null, shade, shape || v.shape);
+  if (v && target !== v.i) return generate(target, null, shade, shape || v.shape, fast(v));
   if (v && (shade != null || (shape && shape !== v.shape)))
     return generate(v.i, v, shade, shape !== v.shape ? shape : null);
   if (v && (shape || finger >= 0)) return tell("当前已是这个效果。");
@@ -294,25 +299,29 @@ function upload() {
   const photo = s.photos[s.photo],
     w = W[s.i];
   const status = scanning
-    ? "正在本机识别五指，请稍候…"
+    ? scanning
     : photo?.scanError ||
       (photo?.detected
         ? "已自动识别 5 枚指甲"
         : "上传后自动识别五指，无需标注");
+  const local = fastEnabled && w.file && photo?.live &&
+    !scanning && !uploadError && !photo.scanError;
   const blocked =
-    scanning || (photo?.live && (!liveEnabled || !remaining || !!photo.scanError));
+    scanning || uploadError || (photo?.live && (!liveEnabled || !remaining || !!photo.scanError));
   return (
     title(
       "准备手照",
       "请使用未镜像的左手手背照，五指分开，完整露出指甲。",
       btn("home", ic("arrow-left") + "返回选款", "outline"),
     ) +
-    `<div class="split"><div class="drop panel" id="drop">${photo ? `<img src="${photo.url}">${btn("file", ic("refresh-cw") + "更换照片", "float")}` : `<div>${ic("image-plus")}<h2>拖入一张左手照片</h2><p>JPG、PNG 或 WebP · 最大 8 MB</p>${btn("file", "选择照片", "primary")}</div>`}</div>
+    `<div class="split"><div><div class="drop panel" id="drop" data-a="file">${photo ? `<img src="${photo.url}" alt="已选手照">${btn("file", ic("refresh-cw") + "更换照片", "float")}` : `<div>${ic("image-plus")}<h2>点击或拖入一张左手照片</h2><p>${w.file ? "JPG、PNG、WebP、HEIC · 最大 24 MB" : "JPG、PNG 或 WebP · 最大 8 MB"}</p>${btn("file", "选择照片", "primary")}</div>`}
+      ${scanning ? `<div class="scan-state">${ic("loader-circle")}${scanning}</div>` : ""}
+    </div>${uploadError ? `<div class="upload-error" role="alert">${esc(uploadError)}${photo ? " 仍保留上一张照片。" : ""}${btn("file", "重新选择", "link")}</div>` : ""}</div>
  <div class="panel stack"><h2>试戴准备</h2>${summary(w)}${pendingColor != null ? "<small>" + N[s.finger] + " · " + C[pendingColor] + "</small>" : ""}${pendingShape ? "<small>已选甲型 · " + pendingShape + "</small>" : ""}<div class="rule"></div>
 
  ${
    w.file
-     ? `<div class="row verified-choice"><div><h3>AI 参考图试戴</h3><small role="status">${status}</small><p>${liveEnabled ? "Seedream 5.5 · 按参考图生成彩绘、纹理与饰品" : "实时生成暂不可用，可使用示范手"}</p></div>${photo?.scanError ? btn("file", "重新上传", "outline") : ""}</div><details><summary>本地测试</summary>${btn("verified", "H01 回放", "link")}</details>`
+     ? `<div class="row verified-choice"><div><h3>${fastEnabled ? "参考图试戴" : "AI 参考图试戴"}</h3><small role="status">${uploadError ? "新照片未上传" : status}</small><p>${!liveEnabled ? "云端 AI 暂不可用" : !remaining ? "AI 体验次数已用完" : "Seedream 5.5 · 按参考图生成彩绘、纹理与饰品"}</p></div>${photo?.scanError ? btn("rescan", "重新识别", "outline") : ""}</div><details><summary>本地测试</summary>${btn("verified", "H01 回放", "link")}</details>`
      : ` <div class="row verified-choice"><div><h3>AI 实时试戴</h3><small>Seedream 5.5 · ${liveEnabled ? "每次生成前确认外发和计费" : "付费服务未开启"}</small></div>${btn("live-photo", "选择左手照", "outline", liveEnabled ? "" : "disabled")}</div>
  <div class="row verified-choice"><div><h3>H01 实测回放</h3><small>${w.file ? "原照匹配后在本机模拟配色" : "原照匹配后读取本机实测结果"}</small></div>${btn("verified", ic("image") + "选择原照", "outline")}</div>
  ${photo && !photo.demo && !photo.live && !photo.verified ? btn("mark", "调整甲面位置", "outline") : ""}
@@ -320,9 +329,10 @@ function upload() {
  }
  <div class="flex"><img class="sample" src="hand.jpg"><div><h3>示范手 · 免费模拟</h3><p>仅预览配色与简化图案，不调用大模型。</p>${btn("sample", photo?.demo ? "已选示范手 ✓" : "使用示范手", "link")}</div></div>
  ${Object.keys(s.photos).length > 0 ? btn("library", ic("images") + "本次手照 · " + Object.keys(s.photos).length, "outline") : ""}
- <p class="hint">${ic("shield-check")} ${photo?.live ? "实时试戴会将手照和款式参考图发送至 AIHubMix，由演示账户按次付费。" : photo?.verified ? (W[0].file ? "H01 本机配色模拟，贴饰与彩绘以参考图为准。" : "当前为 H01 回放。支持柠檬奶霜、左手无名指改 S07 和榛果拿铁，画质仍待验证。") : w.file ? "上传只在本机识别，确认付费后才发送手照与参考图。示范手为本地模拟。" : "普通手照标注后模拟配色。"} 本机手照约一小时后失效，门店看不到照片。</p>
+ <p class="hint">${ic("shield-check")} ${photo?.live ? "云端 AI 会发送手照和款式参考图至 AIHubMix，按次计费。" : photo?.verified ? (W[0].file ? "H01 本机配色模拟，贴饰与彩绘以参考图为准。" : "当前为 H01 回放。支持柠檬奶霜、左手无名指改 S07 和榛果拿铁，画质仍待验证。") : w.file ? "上传只在本机识别，确认付费后才发送手照与参考图。示范手为本地模拟。" : "普通手照标注后模拟配色。"} 本机手照约一小时后失效，门店看不到照片。</p>
+ ${local ? btn("fast", ic("zap") + "快速试戴", "primary full") + "<small>本机贴合参考图纹理，保留原甲长度，不外发、不扣 AI 次数。</small>" : ""}
  ${photo?.live ? allowance() : ""}
- ${btn(photo ? "start" : "file", photo ? (photo.live ? (scanning ? "正在识别" : "确认 AI 试戴") : "开始试戴 " + ic("sparkles")) : "上传手照", "primary full", blocked ? "disabled" : "")}
+ ${uploadError || photo?.scanError ? btn("file","重新上传","primary full") : btn(photo ? "start" : "file", photo ? (photo.live ? (scanning ? "正在识别" : "确认 AI 试戴") : "开始试戴 " + ic("sparkles")) : "上传手照", local ? "outline full" : "primary full", blocked ? "disabled" : "")}
  ${photo ? "<small>当前手照有效至 " + time(photo.expires_at) + "</small>" : ""}
  ${photo ? btn("delete", "移除当前手照", "link") : ""}</div></div>`
   );
@@ -330,14 +340,17 @@ function upload() {
 function summary(w) {
   return `<div class="flex">${w.file ? btn("reference:" + w.i, `<img class="thumb" alt="查看${w.name}原图" src="${img(w.i)}">` + ic("expand"), "reference-thumb") : `<img class="thumb" src="${img(w.i)}">`}<div><h3>${w.name}</h3><small>${w.craft || materials[w.i]} · ${w.duration_min} 分钟</small></div><b class="push">${yen(w.base_cents)}</b></div>`;
 }
+const localConfig = "local-texture-v1";
+const fast = v => v?.config === localConfig;
 function live(v) {
-  return v?.config?.startsWith("image-live-") || !!s.photos[v?.photo]?.live;
+  return !fast(v) && (v?.config?.startsWith("image-live-") || !!s.photos[v?.photo]?.live);
 }
-let remaining = 0, photoModes = false;
+let remaining = 0, photoModes = false, fastEnabled = false;
 let autoTrial = false;
 async function liveStatus() {
   const info = await api("try-ons/capabilities").catch(() => ({live:false}));
   liveEnabled = info.live;
+  fastEnabled = info.fast === true;
   photoModes = info.photo_modes === true;
   remaining = info.remaining ?? 0;
   if (!remaining || !liveEnabled) autoTrial = false;
@@ -361,6 +374,7 @@ function approveLive(i, shape, color) {
 }
 function replay(v) {
   return (
+    fast(v) ||
     v.config?.startsWith("image-live-") ||
     v.config?.startsWith("seedream-") ||
     v.config?.startsWith("local-reference-") ||
@@ -380,12 +394,30 @@ function detailToggle(v) {
           'aria-pressed="false" data-detail="'+esc(v.detail)+'"')
     : "";
 }
+function quickPhoto(v, p, scene) {
+  const parent = s.versions.find((x) =>
+    x.id === v.parent && x.photo === v.photo && x.result && x.status === "success");
+  const base = parent && (v.fusion || parent.shape === v.shape) ? parent : null;
+  const shades = v.c.map((k, i) => base?.c[i] === k ? null : k);
+  const charms = base
+    ? v.fusion ? v.charms.slice(v.fusion.from) : v.charms.filter(c => shades[c.finger] != null)
+    : v.charms;
+  const paint = overlays(shades, scene.frames, false, -1, W[v.i].craft, "原甲", scene);
+  return `<div class="photo verified-photo quick-photo">
+    <div class="canvas"><img src="${p.url}" alt="原照">${base ? `<img class="quick-base" src="${base.result}" alt="上一版试戴">` : ""}
+    ${paint}${fixedLayers({ charms }, scene)}</div>
+    <span class="tag">本地${v.fusion ? "贴饰" : "配色"}预览 · V${v.rev}</span>
+    <div class="tools">${btn("original", ic("eye") + "看原图", "glass")}</div></div>`;
+}
 function photo(v, editable = false, compact = false) {
   const p = s.photos[v.photo];
   if (!validPhoto(v.photo))
     return '<p class="hint">手照已移除或过期，制作清单仍保留。</p>';
+  if (!compact && live(v) && ["running","uncertain","failed"].includes(v.status) &&
+      v.reason !== "ASSET_DELETED" && sceneFor(v.photo))
+    return quickPhoto(v, p, sceneFor(v.photo));
   if (replay(v) && v.result && v.status === "success")
-    return `<div class="photo verified-photo"><div class="canvas"><img src="${p.url}" alt="原照"><img src="${v.result}" class="output" alt="本机实测结果"></div>${compact?"":detailToggle(v)}<span class="tag">${live(v) ? (v.fusion?fusionLabel(v):"Seedream 5.5 实时生成") : v.config?.startsWith("local-brown-") ? "本地取色" : v.config?.startsWith("local-reference-") ? "本机配色模拟" : v.config?.startsWith("seedream-mix") ? "Seedream 缓存 · 本机配色" : "Seedream 实测缓存"} · V${v.rev}</span><div class="tools">${btn("original", ic("eye") + "看原图", "glass")}${btn("zoom:" + v.id, ic("expand"), "round", 'aria-label="放大"')}</div></div>`;
+    return `<div class="photo verified-photo"><div class="canvas"><img src="${p.url}" alt="原照"><img src="${v.result}" class="output" alt="试戴结果"></div>${compact?"":detailToggle(v)}<span class="tag">${fast(v) ? "快速试戴 · 本机纹理贴合" : live(v) ? (v.fusion?fusionLabel(v):"Seedream 5.5 实时生成") : v.config?.startsWith("local-brown-") ? "本地取色" : v.config?.startsWith("local-reference-") ? "本机配色模拟" : v.config?.startsWith("seedream-mix") ? "Seedream 缓存 · 本机配色" : "Seedream 实测缓存"} · V${v.rev}</span><div class="tools">${btn("original", ic("eye") + "看原图", "glass")}${btn("zoom:" + v.id, ic("expand"), "round", 'aria-label="放大"')}</div></div>`;
   if (p.verified || (!p.demo && !p.marks))
     return `<div class="photo verified-photo"><div class="canvas"><img src="${p.url}" alt="原照"></div><span class="tag">${v.status === "success" ? "原照 · 仅有色样" : "原始手照"}</span></div>`;
   return `<div class="photo ${compact ? "compact" : ""}"><div class="canvas"><img draggable="false" src="${p.url}">${v.status === "success" ? overlays(v.c, p.marks, editable, editable ? s.finger : -1, W[v.i].craft, v.shape) + fixedLayers(v) : ""}</div>
@@ -456,15 +488,16 @@ function atelier(v, ok, history, idx) {
       btn("state:" + k, t, v.bill.removal_state === k ? "active" : ""),
     )
     .join("");
-  const allowed=ok && W[v.i].file && (live(v)||s.photos[v.photo]?.demo);
+  const allowed=ok && W[v.i].file && (fast(v)||live(v)||s.photos[v.photo]?.demo);
   const decor=allowed && decorVersion===v.id;
-  const image = pending ? photo({ ...v, status: "success" }) : photo(v, ok);
-  const tabs=allowed?`<div class="j-tabs">${btn('swatches',ic('palette')+'单指换色',decor?'':'active','aria-pressed="'+!decor+'"')}${btn('decorate',ic('gem')+'贴饰 <em>AI 融合</em>',decor?'active':'','aria-pressed="'+decor+'"')}</div>`:"";
+  const simulate = pending && !live(v) && !fast(v);
+  const image = simulate ? photo({ ...v, status: "success" }) : photo(v, ok);
+  const tabs=allowed?`<div class="j-tabs">${btn('swatches',ic('palette')+'单指换色',decor?'':'active','aria-pressed="'+!decor+'"')}${btn('decorate',ic('gem')+(fast(v)?'贴饰 <em>本机合成</em>':'贴饰 <em>AI 融合</em>'),decor?'active':'','aria-pressed="'+decor+'"')}</div>`:"";
   return `<section class="atelier${decor?" decorating":""}">
  <div class="row wb-top"><div class="flex">${btn("try", ic("arrow-left") + "返回试戴")}<span></span><h1>美甲工作台</h1></div>
  <div class="flex">${action("undo", "撤销", "undo-2", v.parent)}${action("redo:" + redo, "重做", "redo-2", redo)}<span></span>${btn("recent", ic("history") + "版本记录")}</div></div>
  <div class="wb-body">
- <div class="visual">${image}${pending ? '<div class="applying">' + ic("loader-circle") + (v.fusion ? " 正在融合贴饰" : " 正在更新配色") + "</div>" : ok ? "" : job(v)}</div>
+ <div class="visual">${image}${simulate ? '<div class="applying">' + ic("loader-circle") + (v.fusion ? " 正在融合贴饰" : " 正在更新配色") + "</div>" : ok ? "" : job(v)}</div>
  <div class="wb-rail">
  <div class="row wb-heading"><div><div class="wb-caption">${decor?"自由贴饰":"单指编辑"} · ${v.shape}</div><h2>${W[v.i].name}<em>V${v.rev}</em></h2></div>${W[0].file ? btn("quote-now",ic("message-circle")+"预览询价","link",ok ? "" : "disabled") : btn("command", ic("sparkles") + "指令换色", "soft", ok ? "" : "disabled")}</div>
  ${composer(v)}${tabs}<div class="digits">${selector}</div>
@@ -521,11 +554,25 @@ function studio(v, edit = false) {
     );
   if (v.status === "running")
     jobTimer = setTimeout(() => finish(v), Math.max(0, v.until - Date.now()));
+  // Reloading or opening a version in a second tab loses in-memory geometry.
+  // Only query the local detector. Never send another generation request.
+  if (live(v) && validPhoto(v.photo) && !sceneFor(v.photo) &&
+      ["running", "uncertain", "failed"].includes(v.status) && !v.loadingScene &&
+      !s.photos[v.photo].scanError && v.reason !== "ASSET_DELETED") {
+    v.loadingScene = true;
+    const ticket = epoch;
+    api("assets/" + v.photo + "/locate", { placement: true }).then(({ scene }) => {
+      if (!scene || epoch !== ticket || !validPhoto(v.photo)) return;
+      rememberScene(v.photo, scene);
+      if (current() === v && ["try","edit"].includes(s.page) && v.status !== "success")
+        render();
+    }).catch(() => {}).finally(() => { v.loadingScene = false; });
+  }
   const history = s.versions.filter((x) => x.series === v.series);
   if (edit) return atelier(v, ok, history, idx);
   return (
     title(
-      edit ? "美甲工作台" : "AI 试戴",
+      fast(v) ? "快速试戴" : "AI 试戴",
       "",
       btn("home", ic("arrow-left") + "门店款式", "outline") +
         btn("upload", ic("camera") + "更换手照", "outline"),
@@ -596,6 +643,7 @@ async function photos() {
 async function savePhoto(blob, meta) {
   const mode = meta.demo ? "demo" : meta.verified ? "verified" : meta.live ? "live" : "manual";
   const photo = await uploadAsset(blob, photoModes ? mode : undefined);
+  uploadError = "";
   s.photo = photo.hand_asset_id;
   sessionStorage.studioMarks = JSON.stringify({
     ...metadata(),
@@ -604,6 +652,7 @@ async function savePhoto(blob, meta) {
   await photos();
 }
 async function sample() {
+  uploadError = "";
   const existing = Object.keys(s.photos).find(
     (id) => s.photos[id].demo && validPhoto(id),
   );
@@ -624,13 +673,19 @@ function jobState(v, j) {
   if(v.fusion && j.status==="succeeded" && v.parent && v.status==="running")discard({id:v.parent});
   v.reason = j.reason;
   v.config = j.config;
+  v.stage = j.stage || (j.status === "queued" ? "queued" :
+    j.config?.startsWith("image-live-v1/") ? "accepted" : "submitting");
+  v.readErrors = 0;
+  v.created = Date.parse(j.created_at) || v.started;
   v.status =
     {
       succeeded: j.result_url ? "success" : "expired",
       failed: "failed",
       uncertain: "uncertain",
     }[j.status] || "running";
-  v.until = Date.now() + (live(v) ? 2500 : 720);
+  const liveInterval = document.hidden ? 4000 :
+    ["downloading", "fitting"].includes(v.stage) ? 350 : 900;
+  v.until = Date.now() + (fast(v) ? 180 : live(v) ? liveInterval : 720);
 }
 async function readVersion(id) {
   const [data, jobs] = await Promise.all([
@@ -642,7 +697,7 @@ async function readVersion(id) {
   jobState(v, jobs.items[0]);
   v.started = Date.now();
   if (!validPhoto(v.photo)) v.status = "expired";
-  else if (live(v)) s.photos[v.photo].live = true;
+  else if (live(v) || fast(v)) s.photos[v.photo].live = true;
   else if (replay(v)) s.photos[v.photo].verified = true;
   const old = s.versions.find((x) => x.id === id);
   if (old) Object.assign(old, v);
@@ -661,7 +716,7 @@ async function historyData() {
   if (!current()) s.id = s.versions.at(-1)?.id;
   if (s.id) {
     const v = await readVersion(s.id);
-    if (!live(v) && replay(v) && s.photos[v.photo])
+    if (!fast(v) && !live(v) && replay(v) && s.photos[v.photo])
       s.photos[v.photo].verified = true;
   }
 }
@@ -803,12 +858,27 @@ async function openVersion(id, page = "try") {
 function canRefresh(v) {
   return v.job && v.config?.startsWith("image-live-v1/") && v.status === "uncertain";
 }
+function progressText(v) {
+  if (fast(v)) return v.fusion ? "正在本机合成贴饰" : "正在贴合五指纹理";
+  return ({
+    queued: "等待前一个任务完成",
+    preparing: "正在准备手照与款式",
+    submitting: "正在提交，等待平台确认",
+    accepted: "平台已接收，等待 AI 图片",
+    downloading: "正在下载 AI 图片",
+    fitting: v.fusion ? "正在融合贴饰" : "正在贴合五指甲面",
+    reconnecting: "连接中断，正在查询原任务",
+  })[v.stage] || "正在准备试戴";
+}
+function elapsed(v) {
+  return Math.max(0, Math.floor((Date.now() - (v.created || v.started)) / 1000)) + " 秒";
+}
 function job(v) {
   const pending = v.status === "running",
     blocked = ["PROVIDER_DISABLED", "QUOTA_EXCEEDED"].includes(v.reason);
   const messages = {
     DELIVERY_UNKNOWN: v.config === "image-live-v1"
-      ? "没有收到平台任务号，可能已计费。请核对平台记录，系统不会自动重发。"
+      ? "手照已上传到本机，但没有收到平台任务号。可能已计费，请先核对平台记录，不会自动重发。"
       : canRefresh(v)
         ? "查询中断，已保存任务号。可以继续查询原任务，不会重复生成。"
         : "仅查询当前任务，不会重新提交。",
@@ -840,7 +910,17 @@ function job(v) {
               ? btn("home", "返回首页", "outline")
               : btn("check", canRefresh(v) ? "继续查询原任务" : "查询结果", "outline")
             : btn("retry", v.job ? "重新尝试" : "开始试戴", "primary");
-  return `<div class="veil"><div>${ic(pending ? "loader-circle" : "scan-line")}<h2>${pending ? (live(v) ? "Seedream 5.5 正在生成" : s.photos[v.photo]?.verified ? "正在读取实测结果" : "正在模拟试戴") : v.status === "uncertain" ? "结果待核对" : v.status === "missing" ? "尚未试戴" : "未完成试戴"}</h2><p>${messages[v.reason] || (pending ? (live(v) ? "正在按款式参考图生成并贴合甲面，可能需要数分钟。" : "正在匹配五指配色，稍后可以回来查看。") : v.status === "uncertain" ? "仅查询任务，不会重复提交。" : "保留原有方案和价格。")}</p>${action}</div></div>`;
+  if (fast(v) && pending)
+    return `<div class="live-status">${ic("loader-circle")}<div><strong role="status">${progressText(v)}</strong><time>${elapsed(v)}</time><small>本机处理，不消耗 AI 次数</small></div>${action}</div>`;
+  if (live(v) && (pending || v.status === "uncertain" || v.status === "failed")) {
+    const title = pending ? progressText(v) : v.status === "uncertain" ? "结果待核对" : "AI 试戴未完成";
+    const note = pending ? "完成后自动替换，可在试戴记录中查看" :
+      messages[v.reason] || "暂时无法获取结果，请查询原任务。";
+    return `<div class="live-status">${ic(pending ? "loader-circle" : "circle-alert")}
+      <div><strong role="status">${title}</strong>${pending ? `<time>${elapsed(v)}</time>` : ""}
+      <small>${note}</small></div>${action}</div>`;
+  }
+  return `<div class="veil"><div>${ic(pending ? "loader-circle" : "scan-line")}<h2>${pending ? (s.photos[v.photo]?.verified ? "正在读取实测结果" : "正在模拟试戴") : v.status === "uncertain" ? "结果待核对" : v.status === "missing" ? "尚未试戴" : "未完成试戴"}</h2><p>${messages[v.reason] || (pending ? "正在匹配五指配色，稍后可以回来查看。" : v.status === "uncertain" ? "仅查询任务，不会重复提交。" : "保留原有方案和价格。")}</p>${action}</div></div>`;
 }
 async function finish(v) {
   const ticket = epoch;
@@ -858,21 +938,37 @@ async function finish(v) {
       Date.now() - v.started > (live(v) ? 900000 : 30000)
     )
       v.status = "uncertain";
-  } catch {
-    v.status = "uncertain";
+  } catch (e) {
+    if (ticket !== epoch || current() !== v) return;
+    if ((live(v) || fast(v)) && v.job && !e.status && (v.readErrors || 0) < 3) {
+      v.readErrors = (v.readErrors || 0) + 1;
+      v.stage = "reconnecting";
+      v.until = Date.now() + 1000 * v.readErrors;
+    } else v.status = "uncertain";
   }
-  if (ticket === epoch && current() === v && ["try", "edit"].includes(s.page))
-    render();
+  if (ticket !== epoch || current() !== v || !["try", "edit"].includes(s.page)) return;
+  // An unchanged pending view should not reload multi-megabyte private images.
+  const status = $(".live-status strong");
+  if (v.status === "running" && status && $(".live-status time")) {
+    if (status.textContent !== progressText(v)) status.textContent = progressText(v);
+    $(".live-status time").textContent = elapsed(v);
+    clearTimeout(jobTimer);
+    jobTimer = setTimeout(() => finish(v), Math.max(0, v.until - Date.now()));
+  } else render();
 }
 async function schedule(v) {
   if (!validPhoto(v.photo)) throw Error("手照已过期，请更换手照");
   v.started = Date.now();
+  v.created = v.started;
+  v.stage = "preparing";
+  v.reason = null;
+  v.readErrors = 0;
   v.task = null;
   try {
     const j = await api("try-ons", {
       design_version_id: v.id,
       ...(live(v) ? { consent: "aihubmix-seedream-5.5-once" } : {}),
-      scenario: live(v)
+      scenario: fast(v) ? "fast" : live(v)
         ? "live"
         : s.photos[v.photo]?.verified
           ? "verified"
@@ -881,7 +977,7 @@ async function schedule(v) {
     });
     v.job = j.job_id;
     v.status = "running";
-    v.until = Date.now() + 850;
+    v.until = Date.now() + (fast(v) ? 180 : 850);
   } catch (e) {
     v.status = "uncertain";
     v.job = null;
@@ -900,7 +996,7 @@ async function schedule(v) {
   if (live(v)) await liveStatus();
   s.jobMode = "success";
 }
-async function generate(i, parent, color, shape) {
+async function generate(i, parent, color, shape, local = fast(parent)) {
   if (!validPhoto(parent?.photo || s.photo)) {
     s.i = i;
     go("upload");
@@ -914,8 +1010,9 @@ async function generate(i, parent, color, shape) {
     go("upload");
     return toast(chosenPhoto.scanError);
   }
-  if (chosenPhoto?.live && liveEnabled && !remaining) return toast("50 次体验额度已用完");
-  if (chosenPhoto?.live && !approveLive(i, shape || parent?.shape, color))
+  if (local && !fastEnabled) return toast("快速试戴暂不可用，请刷新重试");
+  if (!local && chosenPhoto?.live && liveEnabled && !remaining) return toast("50 次体验额度已用完");
+  if (!local && chosenPhoto?.live && !approveLive(i, shape || parent?.shape, color))
     return toast(liveEnabled ? "已取消生成" : "实时服务未开启");
   if (!W[i].file && s.photos[parent?.photo || s.photo]?.verified) {
     const c = parent ? [...parent.c] : original(i);
@@ -936,6 +1033,7 @@ async function generate(i, parent, color, shape) {
     color,
     shape,
   );
+  if (local) v.config = localConfig;
   pendingShape = pendingColor = null;
   if (parent) forward.set(parent.id, v.id);
   s.versions.push(v);
@@ -1287,7 +1385,7 @@ function reply(i, d) {
 }
 
 async function scanPhoto(id) {
-  const meta = { live: true };
+  const meta = { live: true, detected: false, scanError: "" };
   try {
     const result = await api("assets/" + id + "/locate", {placement:true});
     if (result.count !== 5) throw Error();
@@ -1295,29 +1393,35 @@ async function scanPhoto(id) {
     meta.detected = true;
   } catch (e) {
     meta.scanError = e.code === "HAND_UNCLEAR"
-      ? "未识别到完整五指，请拍清左手全部甲面后重传。"
-      : "本机识别暂时失败，请重新上传。";
+      ? "照片已上传，未识别到完整五指。请只拍一只左手，五指分开，露出全部甲面。"
+      : "照片已上传，本机识别服务暂不可用，请重新识别或检查本机模型。";
   }
   Object.assign(s.photos[id], meta);
   sessionStorage.studioMarks = JSON.stringify({ ...metadata(), [id]: meta });
 }
 async function loadFile(f) {
-  if (!f || busy || scanning || s.page !== "upload") return;
+  if (!f) return;
+  if (busy || scanning) return toast("上一项操作尚未完成，请稍后重试。");
+  if (!$("#drop")) return toast("请在准备手照页面选择照片。");
   if (W[0]?.file) {
-    if (
-      !["image/jpeg", "image/png", "image/webp"].includes(f.type) ||
-      f.size > 8388608
-    )
-      return toast("请选择 8 MB 以内的 JPG、PNG 或 WebP");
-    scanning = busy = true;
+    uploadError = "";
+    scanning = "正在本机处理照片…";
+    busy = true;
     document.body.dataset.busy = "1";
     render();
     try {
-      await savePhoto(f, { live: true });
+      const file = await prepareHand(f, () => {
+        // No photo data. A missed warm-up simply uses normal detection.
+        if (fastEnabled) api("try-ons/prepare", {}).catch(() => {});
+      });
+      await savePhoto(file, { live: true });
+      scanning = "照片已上传，正在识别五指…";
       render();
       await scanPhoto(s.photo);
     } catch (e) {
-      toast(e.message || "照片上传失败，请重试");
+      uploadError = e.status === 413 ? "照片过大，请裁掉多余背景。" :
+        e.code === "INVALID_INPUT" ? "照片无法读取，请换一张清晰的原图。" :
+        e.message || "照片上传失败，请重试。";
     } finally {
       scanning = busy = false;
       delete document.body.dataset.busy;
@@ -1431,8 +1535,11 @@ $("#file").onchange = (e) => {
 document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => {
   e.preventDefault();
-  if (s.page === "upload" && !$("dialog").open)
-    loadFile(e.dataTransfer.files[0]);
+  if ($("dialog").open || shop()) return;
+  const f = e.dataTransfer.files[0];
+  if (!f) return toast("请从本机拖入图片文件，或点击选择照片。");
+  if (!$("#drop")) return toast("请先选择一款美甲，再到准备手照页面拖入照片。");
+  loadFile(f);
 };
 document.onchange = (e) => {
   if (scanning) return;
@@ -1581,6 +1688,7 @@ async function fuse(v){
   if(live(v)&&!approveFusion(v))return toast(!liveEnabled?"实时服务未开启":remaining?"已取消，保留当前摆放":"体验次数已用完");
   const payload={charms:structuredClone(d.layers)};
   const item=version(await api("designs/"+v.id+"/charms",payload));
+  if (fast(v)) item.config = localConfig;
   item.bill=await price(item,v.bill.removal_state);
   s.versions.push(item);forward.set(v.id,item.id);
   await schedule(item);
@@ -1719,6 +1827,13 @@ async function act(a, arg, el) {
     }
     case "file":
       return $("#file").click();
+    case "rescan":
+      uploadError = "";
+      scanning = "正在重新识别五指…";
+      render();
+      try { await scanPhoto(s.photo); }
+      finally { scanning = false; render(); }
+      return;
     case "library":
       return modal(
         "本次手照",
@@ -1747,6 +1862,7 @@ async function act(a, arg, el) {
           "</div>",
       );
     case "use":
+      uploadError = "";
       s.photo = arg;
       close();
       break;
@@ -1787,6 +1903,7 @@ async function act(a, arg, el) {
           btn("remove", "确认移除", "primary"),
       );
     case "remove":
+      uploadError = "";
       await api("assets/" + s.photo, undefined, "DELETE");
       clearScenes();decorVersion=null;
       if (current()?.photo === s.photo) s.id = null;
@@ -1797,13 +1914,15 @@ async function act(a, arg, el) {
     case "alternate":
       await sample();
       return generate(i);
+    case "fast":
+      return generate(s.i, null, pendingColor, pendingShape, true);
     case "start":
       return generate(s.i, null, pendingColor, pendingShape);
     case "style":
       if (v?.status === "running") return toast("请等当前试戴完成");
       if (v?.i === i && v.status === "success" && !v.parent)
         return toast("已经是这款了");
-      return generate(i, null, null, v?.shape);
+      return generate(i, null, null, v?.shape, fast(v));
     case "fees":
       return modal(
         "费用明细",
@@ -1912,23 +2031,29 @@ async function act(a, arg, el) {
     case "state":
       v.bill = await price(v, arg);
       break;
-    case "recent":
+    case "recent": {
+      const { items } = await api("designs");
+      const states = { queued: "排队中", running: "生成中", succeeded: "已完成",
+        failed: "未完成", uncertain: "待核对" };
       return modal(
         "试戴记录",
         '<div class="stack">' +
-          [...s.versions]
-            .reverse()
-            .map((x) =>
-              btn(
+          items.map(item => {
+              const x = s.versions.find(v => v.id === item.design_version_id) ||
+                { id: item.design_version_id, rev: item.revision, i: W.findIndex(w => w.work_id === item.work_id) };
+              return btn(
                 "version:" + x.id,
                 formatVersion(x) +
+                  (item.tryon_mode === "fast" ? " · 快速试戴" : item.tryon_mode === "live" ? " · 云端 AI" : "") +
+                  (item.live_status ? " · " + time(item.created_at) + " · " + states[item.live_status] : "") +
                   (x.bill ? " · " + yen(x.bill.known_cents) : ""),
-                "outline",
-              ),
-            )
+                "outline history-item",
+              );
+            })
             .join("") +
           "</div>",
       );
+    }
     case "version":
       return openVersion(arg, s.page === "edit" ? "edit" : "try");
     case "quote-now": {
@@ -2084,6 +2209,12 @@ async function act(a, arg, el) {
         return toast("原照已失效，请补充手照");
       }
       s.photo = x.hand_asset_id;
+      // A recommendation follows the mode of the quoted design, even when
+      // the same hand has been used for both cloud and local try-ons.
+      if (s.photos[s.photo]?.live && W[s.i].file) {
+        const original = await readVersion(x.version_id);
+        return generate(s.i, null, null, null, fast(original));
+      }
       return generate(s.i);
     }
     case "rehearse":

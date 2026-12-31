@@ -13,6 +13,14 @@ npm start
 
 打开 http://127.0.0.1:4317 。使用 Chrome，保留该回环地址以支持 Secure Cookie。仅供本地演示，生产模式拒绝启动。Ctrl+C 停服后可运行 npm run reset，清除演示店及其会话、私有文件和任务，再重新预置。初始化、重置、探针和服务使用同一文件锁，请分开运行。测试独立创建临时数据库，CAPTURE=1 npm test 可重拍页面。
 
+## 4329 快速试戴
+
+参考款服务的 `GET /api/v1/try-ons/capabilities` 返回 `fast`。选图时可向 `POST /api/v1/try-ons/prepare` 发送空对象，让本机提前加载识别模型。预加载不读取照片，空闲 15 秒后释放。
+
+五指识别通过后，向 `POST /api/v1/try-ons` 提交 `design_version_id` 和 `"scenario":"fast"`。任务只读取本机手照和款式库。结果标记为 `local-texture-v1`，沿用手照的私有访问权限和过期时间。换款、改色、改甲型和贴饰继续使用同一模式。云端付费任务单独使用 `live` 和原有授权流程。
+
+`npm run check:fast` 用本机 Chrome 和识别模型验证 12 款，计时到结果图解码且保存可用。更换参考图时须同步校准 `real/plates.js` 中拇指到小指的取样轮廓与朝向。轮廓仅来自公开款式图，顾客照片由识别模型逐张定位。
+
 ## 结构与边界
 
 - db.js 使用 PGlite 内嵌 PostgreSQL，.local/pg 存数据，001–006.sql 依次建立基础数据、版本、计价、试戴任务、询价和助手记录。私有目录 .local/private 按店隔离，文件名使用 UUID，无静态映射。worker 只处理 probe 探针。服务进程自动运行试戴执行器。
@@ -48,7 +56,7 @@ POST /api/v1/estimates 接收 design_version_id 和 removal_state（unknown、no
 
 在顾客首页上传左手照片，再选款、选色、点击「开始试戴」。返回首页换款会复用最近上传的有效手照。没有上传时仍可使用 B 的占位手照看价格。工作台换照会另建原款 V1，旧版本仍可在历史中回看。旧照片按各自有效期保留，删除时作用于该手照关联的所有版本。试戴区只绘制五枚色样和测试蒙版，不识别手或指甲，不调用厂商，不产生真实费用。
 
-- POST /api/v1/assets 使用 multipart 的 kind=hand 和 file。接受 JPEG、PNG 和单帧 WebP。演示限制 8 MiB、短边至少 256 像素、最多 2400 万像素。纠正 EXIF 方向，长边缩至最多 1920，去除元数据并以 PNG 私存一小时。GET /assets 返回有效手照列表。DELETE /assets/{id} 返回 202，立即撤销访问，后台清理文件，保留匿名制作数据。
+- POST /api/v1/assets 使用 multipart 的 kind=hand 和 file。JPEG、PNG 和单帧 WebP 的接口限制为 8 MiB、短边至少 256 像素、最多 2400 万像素。4329 选图页会在浏览器缩小超限的原图，选图上限 24 MiB。macOS 还可在本机通过 sips 转换 HEIC/HEIF，输入上限 24 MiB、6400 万像素。纠正 EXIF 方向，长边缩至最多 1920，去除元数据并以 PNG 私存一小时。GET /assets 返回有效手照列表。DELETE /assets/{id} 返回 202，立即撤销访问，后台清理文件，保留匿名制作数据。
 - POST /api/v1/try-ons 传 design_version_id，返回 202、job_id、status_url。GET /try-ons/{id} 查单，GET /try-ons?design_version_id=… 恢复历史。客户端显式重试附 retry_of，服务端按版本合并重复提交，切换场景不自动重投。
 - 可选 scenario 有 success、slow、failed、retake、quota、permission、uncertain。失败时可切回正常生成重试。权限、额度及待核对停止提交，可另选款新建版本继续演示。没有真实查单渠道，待核对不自动解锁。
 - npm start 自动执行数据库队列，租约 30 秒。过期且有派发记录的任务进入待核对，未派发的重新排队。npm run check:c 运行临时库接口、进程内重启和 Chrome 乱序测试。测试使用合成色块，不写入用户照片。

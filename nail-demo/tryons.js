@@ -1,9 +1,14 @@
 import { sceneOf } from "../nail-ui/public/charms.js";
 import { skillVersion } from "./real/style-guide.js";
-import { detectHand, forgetHand } from "./real/locate.js";
+import { detectHand, forgetHand, warmHand } from "./real/locate.js";
 import { onlineProvider, onlinePrefix, compositor } from "./real/online.js";
 import multer from "multer";
 import sharp from "sharp";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { storeImage, atomicFiles } from "./private-images.js";
 
 import { isDeepStrictEqual } from "node:util";
@@ -11,7 +16,7 @@ import { demo, one } from "./db.js";
 import { createRunner } from "./runner.js";
 
 const upload = multer({
-  limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 2, fieldSize: 32 },
+  limits: { fileSize: 24 * 1024 * 1024 + 1, files: 1, fields: 2, fieldSize: 32 },
 }).single("file");
 const check = (ok, status = 422, code = "INVALID_INPUT") => {
   if (!ok) throw Object.assign(new Error(code), { status, problem: code });
@@ -21,17 +26,45 @@ const found = (value) => {
   return value;
 };
 
+const run = promisify(execFile);
+async function decodeHeic(bytes) {
+  check(process.platform === "darwin", 422, "HEIC_UNAVAILABLE");
+  check(bytes.toString("ascii", 4, 8) === "ftyp" &&
+    ["heic", "heix", "mif1"].includes(bytes.toString("ascii", 8, 12)), 422, "INVALID_UPLOAD");
+  const folder = await mkdtemp(join(tmpdir(), "nail-convert-"));
+  try {
+    const source = join(folder, "photo.heic"), dest = join(folder, "photo.png");
+    await writeFile(source, bytes, { mode: 0o600 });
+    const sips = (...args) => run("/usr/bin/sips", args, { timeout: 12000, maxBuffer: 4096 });
+    const { stdout } = await sips("-g", "pixelWidth", "-g", "pixelHeight", source);
+    const w = Number(stdout.match(/pixelWidth: (\d+)/)?.[1]);
+    const h = Number(stdout.match(/pixelHeight: (\d+)/)?.[1]);
+    check(w * h <= 64000000, 422, "INVALID_UPLOAD");
+    check(Math.min(w, h) >= 256, 422, "HAND_UNCLEAR");
+    const resize = Math.max(w, h) > 1920 ? ["-Z", "1920"] : [];
+    await sips(...resize, "-s", "format", "png", source, "--out", dest);
+    return await readFile(dest);
+  } catch (e) {
+    if (e.problem) throw e;
+    check(false, 422, "HEIC_UNAVAILABLE");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
 async function normalize(file) {
   check(
-    file && ["image/png", "image/jpeg", "image/webp"].includes(file.mimetype),
+    file && ["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"].includes(file.mimetype),
   );
+  const heic = ["image/heic", "image/heif"].includes(file.mimetype);
+  check(file.size <= (heic ? 24 : 8) * 1024 * 1024, 422, "INVALID_UPLOAD");
   try {
-    const image = sharp(file.buffer, {
+    const image = sharp(heic ? await decodeHeic(file.buffer) : file.buffer, {
       limitInputPixels: 24000000,
       failOn: "warning",
     });
     const m = await image.metadata();
-    check("image/" + m.format === file.mimetype && (!m.pages || m.pages === 1));
+    check("image/" + m.format === (heic ? "image/png" : file.mimetype) && (!m.pages || m.pages === 1));
     check(!m.orientation || (m.orientation >= 1 && m.orientation <= 8));
     check(Math.min(m.width, m.height) >= 256, 422, "HAND_UNCLEAR");
     return await image
@@ -143,6 +176,14 @@ export function installTryons(api, { db, folder }, options) {
     ),
   );
   api.post(
+    "/try-ons/prepare",
+    guard(async (q, r) => {
+      check(options.references && !Object.keys(q.body || {}).length);
+      warmHand();
+      r.sendData({ prepared: true });
+    }),
+  );
+  api.post(
     "/assets/:id/locate",
     guard(async (q, r, s) => {
       const id = q.params.id;
@@ -169,6 +210,7 @@ export function installTryons(api, { db, folder }, options) {
       );
       r.sendData({
         live: !!onlineProvider(options),
+        fast: !!options.references,
         photo_modes: true,
         remaining: live_remaining,
         ...(options.references
@@ -189,6 +231,8 @@ export function installTryons(api, { db, folder }, options) {
       (t, s, q, r) => {
         if (q.body?.scenario === "live")
           check(!!onlineProvider(options), 503, "PROVIDER_DISABLED");
+        if (q.body?.scenario === "fast") check(!!options.references);
+        if (["fast", "live"].includes(q.body?.scenario)) r.once("finish", runner.wake);
         return enqueue(t, s, q.body, r.get("X-Trace-Id"), uuid);
       },
     ),
@@ -241,6 +285,8 @@ export function installTryons(api, { db, folder }, options) {
     ORDER BY j.created_at DESC`;
       for (const row of rows) {
         const [kind, task, cost, fit, kept] = row.config?.split("/") || [];
+        if (kind === onlinePrefix && row.status === "running")
+          row.stage = runner.liveStage(row.job_id);
         if (kind === onlinePrefix && fit) {
           row.compositor = fit;
           if (fit === "fusion" && kept) row.preserved_layers = Number(kept);
@@ -272,6 +318,7 @@ export async function enqueue(t, s, body, trace, uuid) {
     [
       "success",
       "verified",
+      "fast",
       "live",
       "slow",
       "failed",
@@ -291,7 +338,11 @@ export async function enqueue(t, s, body, trace, uuid) {
     WHERE d.id=${id} AND d.session_id=${s} AND d.store_id=${demo} AND a.session_id=${s} AND a.kind='hand' AND a.deleted_at IS NULL AND a.expires_at>now()`);
   found(v);
   const fusion=v.template_snapshot?.fusion;
-  if (fusion) check(scenario===(fusion.live?"live":"success"));
+  if (fusion) check(scenario===(fusion.live?"live":fusion.fast?"fast":"success"));
+  if (scenario === "fast") {
+    check(await one(t.sql`SELECT id FROM demo_hands WHERE session_id=${s}
+      AND id=${v.hand_asset_id} AND NOT fixture AND coalesce(photo_mode,'live')='live'`));
+  }
   let job = await one(
     t.sql`SELECT * FROM jobs WHERE version_id=${id} ORDER BY created_at DESC LIMIT 1`,
   );
@@ -314,9 +365,12 @@ export async function enqueue(t, s, body, trace, uuid) {
       );
       check(reserved, 429, "QUOTA_EXCEEDED");
     }
+    const config = scenario === "live" ? onlinePrefix :
+      scenario === "fast" ? "local-texture-v1" :
+      scenario === "verified" ? "verified-v1" : "sample-v1";
     job =
       await one(t.sql`INSERT INTO jobs(store_id,kind,version_id,hand_id,config,scenario,trace_id)
-     VALUES(${demo},'tryon',${id},${v.hand_asset_id},${scenario === "live" ? onlinePrefix : scenario === "verified" ? "verified-v1" : "sample-v1"},${scenario},${trace}) RETURNING *`);
+     VALUES(${demo},'tryon',${id},${v.hand_asset_id},${config},${scenario},${trace}) RETURNING *`);
   }
   return {
     job_id: job.id,

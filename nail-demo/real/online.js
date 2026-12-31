@@ -2,7 +2,7 @@ import {fusionInputs,finishFusion,retainCharms} from "./charm-fusion.js";
 import * as hubmix from "./provider.js";
 import { blendTips } from "./tip-blend.js";
 import { referenceInput, fingerPositions } from "./style-guide.js";
-import { detectHand, locate } from "./locate.js";
+import { detectHand, warmTarget } from "./locate.js";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { one, demo } from "../db.js";
 import { atomicFiles, storeImage } from "../private-images.js";
@@ -40,7 +40,14 @@ function legacyColorPrompt(rows) {
     "，禁止延长甲、美白磨皮、改变手部、背景、构图、画幅和文字。只返回编辑后的原构图照片。"
   );
 }
-async function processImage(db, folder, provider, job, useRef) {
+// Target a cadence from the *start* of each status read. Slow requests
+// already use part of the interval. Never overlap reads or repeat a POST.
+export function nextReadMs(elapsed, readTime, failures) {
+  if (failures) return Math.min(15000, 2000 * 2 ** (failures - 1));
+  const interval = elapsed < 8000 ? 3000 : elapsed < 90000 ? 1800 : 5000;
+  return Math.max(500, interval - readTime);
+}
+async function processImage(db, folder, provider, job, useRef, progress) {
   const valid = async () =>
     one(
       db.sql`SELECT a.object_key,a.session_id FROM assets a JOIN jobs j ON j.hand_id=a.id WHERE j.id=${job.id} AND j.status='running' AND a.deleted_at IS NULL AND a.expires_at>now()`,
@@ -87,87 +94,112 @@ async function processImage(db, folder, provider, job, useRef) {
       if (note) finalPrompt = (await referenceInput(rows, note)).instruction;
     }
     if (plan?.cacheHit) finalPrompt += fingerPositions(input, plan.mapping);
+    progress("submitting");
     id = await provider.submit(hand, reference, finalPrompt);
     if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{5,128}$/.test(id))
       throw Error("DELIVERY_UNKNOWN");
     await db.sql`UPDATE jobs SET config=${onlinePrefix + "/" + id} WHERE id=${job.id} AND status='running'`;
   }
-  // Only status reads are repeatable. Never resubmit an ambiguous generation.
-  let interrupted = 0;
-  for (let i = 0; i < 80; i++) {
-    if (i) await sleep(5000);
-    if (!(await valid())) return;
-    let response;
-    try {
-      response = await provider.inspect(id);
-      interrupted = 0;
-    } catch (e) {
-      if (e.message === "DELIVERY_UNKNOWN" && ++interrupted <= 5) continue;
-      throw e;
-    }
-    if (
-      ["pending", "queued", "in_progress", "processing", "running"].includes(
-        response.status,
-      )
-    )
-      continue;
-    if (response.status !== "completed" || !response.bytes)
-      throw Error("MODEL_FAILED");
-    const config =
-      onlinePrefix +
-      "/" +
-      id +
-      "/" +
-      (Number.isFinite(response.cost) ? response.cost : "unknown");
-    await db.sql`UPDATE jobs SET config=${config} WHERE id=${job.id} AND status='running'`;
-    const [mask, result, pathUsed, detail, kept] = fusion ? await finishFusion(fusion,response.bytes) : await composite(
-      db,
-      folder,
-      job,
-      hand,
-      input,
-      rows,
-      response.bytes,
-      plan,
-    );
-    await atomicFiles(db, async (t, files) => {
-      const active = await one(
-        t.sql`SELECT j.id FROM jobs j JOIN assets a ON j.hand_id=a.id WHERE j.id=${job.id} AND j.status='running' AND a.deleted_at IS NULL AND a.expires_at>now() FOR UPDATE`,
+  const targetPath = folder + "/" + job.provider_ref + ".model";
+  const detector = fusion ? null : warmTarget(targetPath);
+  try {
+    // Only status reads are repeatable. Never resubmit an ambiguous generation.
+    const started = performance.now();
+    let interrupted = 0, pause = 0;
+    progress("accepted");
+    while (performance.now() - started < 400000) {
+      if (pause) await sleep(pause);
+      if (!(await valid())) return;
+      const readStart = performance.now();
+      let response;
+      try {
+        response = await provider.inspect(id, () => progress("downloading"));
+        interrupted = 0;
+      } catch (e) {
+        if (e.message === "DELIVERY_UNKNOWN" && ++interrupted <= 5) {
+          progress("reconnecting");
+          pause = nextReadMs(0, 0, interrupted);
+          continue;
+        }
+        throw e;
+      }
+      if (
+        ["pending", "queued", "in_progress", "processing", "running"].includes(
+          response.status,
+        )
+      ) {
+        progress("accepted");
+        const now = performance.now();
+        pause = nextReadMs(now - started, now - readStart, 0);
+        continue;
+      }
+      if (response.status !== "completed" || !response.bytes)
+        throw Error("MODEL_FAILED");
+      progress("fitting");
+      const config =
+        onlinePrefix +
+        "/" +
+        id +
+        "/" +
+        (Number.isFinite(response.cost) ? response.cost : "unknown");
+      await db.sql`UPDATE jobs SET config=${config} WHERE id=${job.id} AND status='running'`;
+      const [mask, result, pathUsed, detail, kept] = fusion ? await finishFusion(fusion,response.bytes) : await composite(
+        db,
+        folder,
+        job,
+        hand,
+        input,
+        rows,
+        response.bytes,
+        plan,
+        targetPath,
+        detector,
       );
-      if (!active) return;
-      const save = (bytes, kind, source = job.hand_id) =>
-        storeImage(
-          t,
-          folder,
-          asset.session_id,
-          bytes,
-          kind,
-          files,
-          source,
+      await atomicFiles(db, async (t, files) => {
+        const active = await one(
+          t.sql`SELECT j.id FROM jobs j JOIN assets a ON j.hand_id=a.id WHERE j.id=${job.id} AND j.status='running' AND a.deleted_at IS NULL AND a.expires_at>now() FOR UPDATE`,
         );
-      const m = await save(mask, "mask"),
-        r = await save(result, "result");
-      if (fusion && detail) await save(detail, "fusion_detail", r.id);
-      const suffix = fusion && kept ? "/" + kept : "";
-      await t.sql`UPDATE jobs SET mask_id=${m.id},result_id=${r.id},config=${pathUsed ? config + "/" + pathUsed + suffix : config},status='succeeded',finished_at=now(),lease_until=null WHERE id=${job.id}`;
-    });
-    return;
+        if (!active) return;
+        const save = (bytes, kind, source = job.hand_id) =>
+          storeImage(
+            t,
+            folder,
+            asset.session_id,
+            bytes,
+            kind,
+            files,
+            source,
+          );
+        const m = await save(mask, "mask"),
+          r = await save(result, "result");
+        if (fusion && detail) await save(detail, "fusion_detail", r.id);
+        const suffix = fusion && kept ? "/" + kept : "";
+        await t.sql`UPDATE jobs SET mask_id=${m.id},result_id=${r.id},config=${pathUsed ? config + "/" + pathUsed + suffix : config},status='succeeded',finished_at=now(),lease_until=null WHERE id=${job.id}`;
+      });
+      return;
+    }
+    throw Error("DELIVERY_UNKNOWN");
+  } finally {
+    detector?.close();
   }
-  throw Error("DELIVERY_UNKNOWN");
 }
 export function onlineWorker(db, folder, options) {
   const provider = onlineProvider(options);
   let active;
+  let currentId, stage;
   async function dispatch() {
     if (active) return;
     const job = await one(
       db.sql`UPDATE jobs SET status='running',lease_until=now()+interval '15 minutes',submitted_at=coalesce(submitted_at,now()),provider_ref=coalesce(provider_ref,gen_random_uuid()) WHERE id=(SELECT id FROM jobs WHERE store_id=${demo} AND scenario='live' AND status='queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`,
     );
     if (!job) return;
+    currentId = job.id;
+    stage = "preparing";
     active = (async () => {
       try {
         if (!provider) throw Error("PROVIDER_DISABLED");
-        await processImage(db, folder, provider, job, options.references);
+        await processImage(db, folder, provider, job, options.references,
+          (step) => { stage = step; });
       } catch (e) {
         const reason = [
           "HAND_UNCLEAR",
@@ -186,15 +218,15 @@ export function onlineWorker(db, folder, options) {
       .catch(() => console.error("Image task unavailable"))
       .finally(() => {
         active = null;
+        currentId = null;
       });
   }
-  return { dispatch, wait: () => active };
+  return { dispatch, wait: () => active, stage: (id) => id === currentId ? stage : undefined };
 }
-async function composite(db, folder, job, hand, input, rows, bytes, plan) {
-  const path = folder + "/" + job.provider_ref + ".model";
+async function composite(db, folder, job, hand, input, rows, bytes, plan, path, detector) {
   await writeFile(path, bytes, { mode: 0o600, flag: "wx" });
   try {
-    const output = await locate(path, true);
+    const output = await detector.detect();
     return await renderDetected(
       db,
       folder,
@@ -205,7 +237,7 @@ async function composite(db, folder, job, hand, input, rows, bytes, plan) {
       bytes,
       plan,
       output,
-      path,
+      detector,
     );
   } finally {
     await rm(path, { force: true });
@@ -222,7 +254,7 @@ async function renderDetected(
   bytes,
   plan,
   output,
-  path,
+  detector,
 ) {
   const useRef = !!plan;
   let base = hand,
@@ -254,7 +286,7 @@ async function renderDetected(
     plan.mapping.every((x) => !x.changed)
       ? rows[0].template_snapshot.name
       : null;
-  let extra;
+  let extra, angles;
   const tips = (contours) =>
     blendTips(
       base,
@@ -263,9 +295,10 @@ async function renderDetected(
       output,
       only,
       plan.lengthen,
-      () => (extra ??= locate(path, "extensions")),
+      () => (extra ??= detector.detect("extensions")),
       style,
       contours,
+      () => (angles ??= detector.detect("angles")),
     );
   const baseline = () =>
     plan &&

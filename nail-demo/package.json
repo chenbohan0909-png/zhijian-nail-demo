@@ -19,6 +19,8 @@
     "check:f": "node check-f.js && node check-f-ui.js",
     "check:quality": "node check-quality.js",
     "check:loop": "node check-loop.js",
+    "check:speed": "node check-speed.js",
+    "check:fast": "node check-fast.js",
     "check:online": "node check-online.js && node check-loop.js --local-image-provider",
     "check:skill": "node check-skill.js && node check-vision.js && node check-live-references.js",
     "check:skill-replay": "node check-skill-replay.js",

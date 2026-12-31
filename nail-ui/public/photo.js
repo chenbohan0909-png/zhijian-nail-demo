@@ -27,14 +27,15 @@ export function overlays(
   active,
   craft,
   nailShape = "原甲",
+  scene,
 ) {
   const id = "p" + ++serial;
   return (
-    '<svg class="paint" viewBox="0 0 800 800">' +
+    `<svg class="paint" viewBox="0 0 ${scene?.width || 800} ${scene?.height || 800}">` +
     c
       .map((k, j) => {
         const m = marks?.[j];
-        if (marks && !m) return "";
+        if ((marks && !m) || k == null) return "";
         const angle = m ? 0 : angles[j],
           t =
             colors.length > 3
@@ -54,7 +55,9 @@ export function overlays(
               [153, 244],
             ][j];
         const decor = accent(craft, j, k);
-        if (nailShape !== "原甲" && nailShape !== "参考款") {
+        if (scene && m.outline) {
+          path = "M" + m.outline.join("L") + "Z";
+        } else if (nailShape !== "原甲" && nailShape !== "参考款") {
           const cap = {
             杏仁: "Q-22 -29 0 -45 Q22 -29 26 0",
             椭圆: "C-25 -56 25 -56 26 0",

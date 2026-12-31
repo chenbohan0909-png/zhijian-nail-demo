@@ -15,6 +15,8 @@ const problems = {
   NOT_FOUND: "记录不存在或手照已过期，请刷新。",
   AGENT_DISABLED: "助手暂不可用，请用手动操作。",
   HAND_UNCLEAR: "手照不清晰，请重拍。",
+  HEIC_UNAVAILABLE: "这台设备无法读取 HEIC，请导出为 JPG 后再选择。",
+  INVALID_UPLOAD: "图片无法读取，请换用清晰的 JPG、PNG 或 WebP。",
   INVALID_INPUT: "请检查输入内容。",
 };
 export async function api(path, body, method = body ? "POST" : "GET") {
