@@ -11,6 +11,7 @@ import { frontend } from "../nail-ui/server.mjs";
 
 process.env.NAIL_LIVE_IMAGES = "0";
 process.env.NAIL_LIVE_VISION = "0";
+process.env.NAIL_FIRST_CHECK = "1";
 const dir = await mkdtemp(join(tmpdir(), "nail-check-"));
 let service, ui;
 try {

@@ -17,6 +17,10 @@ function startDetector(args, timeout = 55000) {
     timeout,
     env: {
       ...process.env,
+      // MediaPipe imports plotting utilities, but this detector never plots.
+      // On macOS keep the optional system_profiler font scan out of startup.
+      ...(isolated && process.platform === "darwin" ? { PATH: "/usr/bin:/bin" } : {}),
+      MPLBACKEND: "Agg",
       PYTHONPATH: isolated ? "" : base + "runtime",
       MPLCONFIGDIR: process.env.MPLCONFIGDIR || base + ".cache",
     },
@@ -55,7 +59,8 @@ export async function locate(files, target = false) {
   const args = target ? ["target.py", files] : ["locate.py"];
   if (target === "extensions") args.push("--extensions");
   if (target === "angles") args.push("--angles");
-  const p = (!target && files.input ? takeStandby() : null) ?? startDetector(args);
+  const p = (!target && files.input ? takeStandby() : null) ??
+    startDetector(args, process.env.NAIL_FIRST_CHECK === "1" ? 180000 : 55000);
   p.stdin.on("error", () => {});
   const chunks = [],
     errors = [];
@@ -64,8 +69,9 @@ export async function locate(files, target = false) {
   p.stdin.end(target ? undefined : JSON.stringify(files));
   await new Promise((ok, bad) => {
     p.once("error", bad);
-    p.once("close", (code) =>
-      code ? bad(Error(Buffer.concat(errors).toString().slice(-320))) : ok(),
+    p.once("close", (code, signal) =>
+      code === 0 ? ok() : bad(Error(signal ? "Detector stopped: " + signal :
+        Buffer.concat(errors).toString().slice(-480) || "Detector unavailable")),
     );
   });
   return JSON.parse(Buffer.concat(chunks).toString());
