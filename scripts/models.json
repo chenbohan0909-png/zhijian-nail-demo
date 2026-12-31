@@ -1,0 +1,14 @@
+[
+  {
+    "name": "hand_landmarker.task",
+    "url": "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+    "size": 7819105,
+    "sha256": "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+  },
+  {
+    "name": "nail-seg.onnx",
+    "url": "https://raw.githubusercontent.com/austingg/finger-nail-seg/2cb37309fdea69de4fcc25cbbe1a1baf5e4b5d25/models/nail-seg.onnx",
+    "size": 47417145,
+    "sha256": "3d235feeef3e4d297ff1e5fc8617ef1eea4ddaaa86cb591c87065a8eed02ed3a"
+  }
+]

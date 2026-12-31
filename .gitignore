@@ -37,3 +37,10 @@
 **/*.key
 **/*.pem
 **/*credentials*
+!/scripts/
+/scripts/*
+!/scripts/*.mjs
+!/scripts/*.sh
+!/scripts/*.json
+!/Start-Windows.cmd
+!/.gitattributes

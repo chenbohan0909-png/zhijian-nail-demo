@@ -9,13 +9,16 @@ function startDetector(args, timeout = 55000) {
     process.env.NAIL_PYTHON ||
     homedir() +
       "/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3";
-  return spawn(python, args, {
+  // The standalone launcher must not import a developer's old runtime or
+  // packages from the host account. Keep local detector module imports.
+  const isolated = process.env.NAIL_ISOLATED === "1";
+  return spawn(python, isolated ? ["-E", "-s", "-B", ...args] : args, {
     cwd: base + "models",
     timeout,
     env: {
       ...process.env,
-      PYTHONPATH: base + "runtime",
-      MPLCONFIGDIR: base + ".cache",
+      PYTHONPATH: isolated ? "" : base + "runtime",
+      MPLCONFIGDIR: process.env.MPLCONFIGDIR || base + ".cache",
     },
     stdio: ["pipe", "pipe", "pipe"],
   });

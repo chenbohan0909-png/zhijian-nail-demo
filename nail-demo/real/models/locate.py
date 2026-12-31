@@ -83,7 +83,7 @@ with vision.HandLandmarker.create_from_options(opts) as net:
     for name,path in json.load(sys.stdin).items():
         start=time.perf_counter()
         try:
-            im=cv.imread(path)
+            im=cv.imdecode(np.fromfile(path,dtype=np.uint8),cv.IMREAD_COLOR)
             data[name]=dict(nails=reference(im) if name=='ref' else detect(im,net,consensus=name=="input"),width=im.shape[1],height=im.shape[0])
         except Exception as e:data[name]=dict(error=str(e)[:100])
         data[name]['seconds']=round(time.perf_counter()-start,4)
